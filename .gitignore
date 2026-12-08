@@ -1,0 +1,40 @@
+# Python environments and generated files
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+build/
+dist/
+
+# Downloaded model weights and checkpoints
+pretrained_models/
+checkpoints/
+
+# Local audio recordings (may contain personal/biometric data)
+*.wav
+*.mp3
+*.m4a
+*.flac
+*.ogg
+*.aac
+
+# Local environment variables and credentials
+.env
+.env.*
+!.env.example
+
+# Caches, test output, and logs
+.cache/
+.huggingface/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.log
+
+# Operating system files
+.DS_Store
+Thumbs.db
+Desktop.ini
