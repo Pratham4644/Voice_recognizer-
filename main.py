@@ -1,50 +1,77 @@
-import torch
-import torchaudio
-import torch.nn.functional as F
-from speechbrain.inference.speaker import EncoderClassifier
+from __future__ import annotations
 
-# 1. Load pre-trained ECAPA-TDNN model (runs on CPU or CUDA)
-classifier = EncoderClassifier.from_hparams(
-    source="speechbrain/spkrec-ecapa-voxceleb",
-    savedir="pretrained_models/spkrec-ecapa-voxceleb"
-)
+import argparse
+import sys
+from pathlib import Path
 
-def get_embedding(audio_path: str) -> torch.Tensor:
-    signal, fs = torchaudio.load(audio_path)
-    # Resample to 16kHz mono if needed
-    if fs != 16000:
-        signal = torchaudio.transforms.Resample(fs, 16000)(signal)
-    if signal.shape[0] > 1:
-        signal = torch.mean(signal, dim=0, keepdim=True)
-    
-    with torch.no_grad():
-        embedding = classifier.encode_batch(signal)
-        # Squeeze to 1D tensor [192] and L2-normalize
-        return F.normalize(embedding.squeeze(), p=2, dim=0)
+from voice_backend import VoiceBackend, VoiceServiceError
 
-# 2. Enrollment: Store L2-normalized embeddings per user
-enrolled_users = {
-    "alice": F.normalize(torch.stack([get_embedding("alice_1.wav"), get_embedding("alice_2.wav")]).mean(dim=0), p=2, dim=0),
-    "bob": get_embedding("bob_1.wav"),
-}
 
-# 3. 1:N Identification
-def identify_speaker(unknown_audio: str, threshold: float = 0.72):
-    query_emb = get_embedding(unknown_audio)
-    
-    best_user = "Unknown"
-    best_score = -1.0
-    
-    for user_id, stored_emb in enrolled_users.items():
-        # Dot product of L2-normalized vectors equals cosine similarity
-        score = torch.dot(query_emb, stored_emb).item()
-        if score > best_score:
-            best_score = score
-            best_user = user_id
-            
-    if best_score < threshold:
-        return "Unknown", best_score
-    return best_user, best_score
+PROJECT_ROOT = Path(__file__).resolve().parent
+DEFAULT_DATABASE = PROJECT_ROOT / "data" / "speakers.sqlite3"
+DEFAULT_MODEL_CACHE = PROJECT_ROOT / "pretrained_models" / "spkrec-ecapa-voxceleb"
 
-speaker, confidence = identify_speaker("test_clip.wav")
-print(f"Identified: {speaker} (Score: {confidence:.3f})")
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Enroll speakers and identify audio clips."
+    )
+    parser.add_argument(
+        "--database",
+        type=Path,
+        default=DEFAULT_DATABASE,
+        help=f"SQLite speaker database (default: {DEFAULT_DATABASE})",
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    enroll = commands.add_parser("enroll", help="Enroll or add samples for a speaker")
+    enroll.add_argument("name", help="Speaker display name")
+    enroll.add_argument("audio", nargs="+", type=Path, help="Enrollment audio files")
+
+    identify = commands.add_parser("identify", help="Identify a speaker in an audio clip")
+    identify.add_argument("audio", type=Path, help="Audio file to identify")
+    identify.add_argument(
+        "--threshold",
+        type=float,
+        default=0.72,
+        help="Minimum cosine similarity from 0 to 1 (default: 0.72)",
+    )
+
+    commands.add_parser("speakers", help="List enrolled speakers")
+    delete = commands.add_parser("delete", help="Delete a speaker and their embeddings")
+    delete.add_argument("name", help="Speaker display name")
+    return parser
+
+
+def main() -> int:
+    parser = build_parser()
+    arguments = parser.parse_args()
+    backend = VoiceBackend(
+        database_path=arguments.database,
+        model_cache_path=DEFAULT_MODEL_CACHE,
+    )
+
+    try:
+        if arguments.command == "enroll":
+            count = backend.enroll_speaker(arguments.name, arguments.audio)
+            print(f"Added {count} enrollment recording(s) for '{arguments.name}'.")
+        elif arguments.command == "identify":
+            match = backend.identify_file(arguments.audio, arguments.threshold)
+            print(f"Identified: {match.name} (Score: {match.score:.3f})")
+        elif arguments.command == "speakers":
+            profiles = backend.list_speakers()
+            if not profiles:
+                print("No speakers enrolled.")
+            for profile in profiles:
+                print(f"{profile.name}\t{profile.sample_count} sample(s)")
+        elif arguments.command == "delete":
+            backend.delete_speaker(arguments.name)
+            print(f"Deleted speaker '{arguments.name}'.")
+    except (VoiceServiceError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

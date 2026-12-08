@@ -1,109 +1,131 @@
-# Voice Identification and Diarization
+# Voice Desk
 
-This project contains two Python scripts for identifying speakers in audio:
+Voice Desk provides dynamic speaker enrollment, single-clip identification, and
+conversation transcription with diarization. The backend and UI are implemented
+in Python.
 
-- `main.py` identifies one speaker in a test clip by comparing it with enrolled voices.
-- `moss_speechbrain.py` transcribes and diarizes a conversation, then maps diarization speaker labels to enrolled people.
+## Features
 
-## Models
+- Enroll multiple speakers by name and add additional reference recordings at
+  any time.
+- Store normalized speaker embeddings in a local SQLite database. Original
+  audio uploads are processed from temporary files and are not retained.
+- Identify a speaker in an uploaded clip using cosine similarity and an
+  adjustable acceptance threshold.
+- Transcribe a conversation with MOSS, then map its timestamped speaker turns
+  to enrolled profiles using SpeechBrain.
+- Review and delete speaker profiles in the Streamlit interface.
+- Use CPU or available CUDA automatically for inference.
 
-### SpeechBrain ECAPA-TDNN
+## Models and libraries
 
-Both scripts load `speechbrain/spkrec-ecapa-voxceleb` with SpeechBrain's
-`EncoderClassifier`. It converts an audio segment into a speaker embedding, a
-numeric representation used to compare voices. The script L2-normalizes each
-embedding so the dot product between two embeddings is their cosine similarity.
+### Speaker embeddings
 
-The model is downloaded and cached under
-`pretrained_models/spkrec-ecapa-voxceleb` the first time it is loaded.
+SpeechBrain's `EncoderClassifier` loads
+`speechbrain/spkrec-ecapa-voxceleb` (ECAPA-TDNN). Audio is decoded, converted to
+mono, resampled to 16 kHz, and passed to the model. The resulting embeddings
+are L2-normalized. A speaker profile stores each enrollment embedding; matching
+compares the normalized query to the normalized mean of that speaker's samples
+using a dot product (cosine similarity).
 
-### OpenMOSS Transcribe-Diarize
+### Transcription and diarization
 
-`moss_speechbrain.py` also loads `OpenMOSS-Team/MOSS-Transcribe-Diarize`
-through Hugging Face Transformers. MOSS produces a transcript with timestamps
-and diarization labels (for example, `[S01]`). The script parses those segments
-and uses SpeechBrain to map each diarization label to an enrolled speaker.
+`OpenMOSS-Team/MOSS-Transcribe-Diarize` produces timestamped transcript
+segments and diarization IDs. `moss-transcribe-diarize` builds model inputs and
+parses the transcript; SpeechBrain then matches each sufficiently long segment
+to the enrolled speaker profiles. MOSS is loaded only when transcription is
+requested.
 
-The MOSS model is loaded with `trust_remote_code=True`, which permits model
-repository code to run as part of loading the model.
+The MOSS model uses `trust_remote_code=True`; this permits code from the model
+repository to execute while loading the model. Review the upstream model code
+and license before deploying it.
 
-## Processing flow
+### Runtime packages
 
-### `main.py`
+`requirements.txt` records the runtime dependencies. The main libraries are:
 
-1. Load the enrolled audio files and `test_clip.wav`.
-2. Decode audio with Torchaudio, resample it to 16 kHz if necessary, and
-   convert multi-channel audio to mono.
-3. Generate normalized SpeechBrain speaker embeddings.
-4. Average Alice's two enrollment embeddings and normalize the result; use
-   Bob's single enrollment embedding.
-5. Compare the test embedding to each enrolled embedding using cosine
-   similarity. Return the best match only if its score is at least `0.72`;
-   otherwise return `Unknown`.
+- PyTorch: tensors and model inference.
+- Torchaudio and TorchCodec: audio decoding and resampling.
+- SpeechBrain: speaker embeddings.
+- Transformers and `moss-transcribe-diarize`: MOSS model inference and parsing.
+- Streamlit: Python-based web interface.
 
-This script performs speaker identification only; it does not transcribe audio.
+## Application files
 
-### `moss_speechbrain.py`
+- `app.py`: Streamlit UI for enrollment, identification, transcription, and
+  profile management.
+- `voice_backend.py`: audio validation, speaker model loading, SQLite storage,
+  enrollment, and identification.
+- `moss_backend.py`: lazy MOSS loading, transcript parsing, and speaker mapping.
+- `main.py`: command-line enrollment, identification, listing, and deletion.
+- `moss_speechbrain.py`: command-line conversation transcription.
 
-1. Load the conversation audio and prepare a MOSS transcription request using
-   the `moss_transcribe_diarize` helper package.
-2. Generate and parse timestamped transcript segments with MOSS.
-3. For each diarization speaker label, extract the corresponding audio segment
-   and identify its speaker with SpeechBrain.
-4. Print the transcript with the matched names.
+## Data and privacy
 
-Audio segments shorter than 6,400 samples (0.4 seconds at 16 kHz) are labeled
-`Unknown`. The speaker-match threshold is `0.55`.
+The default SQLite database is `data/speakers.sqlite3`; it contains speaker
+names and voice embeddings. Embeddings are biometric data, so protect this
+database and restrict access to the machine. The database and its SQLite
+sidecar files are excluded by `.gitignore`. Raw UI uploads are removed after
+processing. Model files are downloaded into `pretrained_models/` and are also
+excluded from Git.
 
-In the current enrollment mapping, `alice_1.wav` and `alice_2.wav` are labeled
-`ps`, and `bob_1.wav` is labeled `saransh`. Change the labels in
-`moss_speechbrain.py` if you want different display names.
+The application accepts WAV, FLAC, MP3, M4A, and OGG uploads up to 100 MB total
+per operation. Audio must be decodable and at least 0.4 seconds long; audio
+longer than 30 minutes is rejected. Speaker recordings should be clean and
+representative. Similarity thresholds are configurable in the UI and should
+be calibrated with validation recordings for the intended environment.
 
-## Audio files
+This configuration is intended for a trusted local machine. The Streamlit UI
+does not provide user authentication or encrypt the local database. Before
+exposing it to other users or networks, add authentication, HTTPS, and suitable
+access controls and data-retention policies.
 
-Run the scripts from the project directory so their relative audio paths
-resolve. The expected files are:
+## Setup on Windows
 
-| File | Purpose |
-| --- | --- |
-| `alice_1.wav` | First Alice enrollment recording |
-| `alice_2.wav` | Second Alice enrollment recording |
-| `bob_1.wav` | Bob enrollment recording |
-| `test_clip.wav` | Single-speaker test input for `main.py` and conversation input for `moss_speechbrain.py` |
-
-These must contain real, decodable audio. An empty file renamed to `.wav` is
-not a valid recording. The scripts resample audio to 16 kHz and convert it to
-mono when loading it.
-
-## Libraries and environment
-
-The project uses the `.venv` virtual environment with Python 3.11.9. The
-following packages were present in that environment when this document was
-written:
-
-| Library | Version | Role |
-| --- | --- | --- |
-| PyTorch (`torch`) | 2.15.0 | Tensor operations and model inference |
-| Torchaudio (`torchaudio`) | 2.11.1 | Audio loading and resampling |
-| TorchCodec (`torchcodec`) | 1.0.0 | Audio decoding backend used by Torchaudio |
-| SpeechBrain (`speechbrain`) | 1.1.2 | ECAPA-TDNN speaker embeddings |
-| Transformers (`transformers`) | 5.27.0 | Loading and running the MOSS model |
-| `moss-transcribe-diarize` | — | MOSS transcription helpers and transcript parser |
-
-To activate the environment in PowerShell:
+Use Python 3.11 and run these commands from the project directory:
 
 ```powershell
-Set-Location E:\VOICE
+py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
 ```
 
-Run either script with the environment's Python:
+The MOSS helper dependency is pinned to an upstream Git commit in
+`requirements.txt`. Installing that dependency requires Git and internet
+access. The first inference run also downloads pretrained model files.
+
+Start the UI:
 
 ```powershell
-python .\main.py
-python .\moss_speechbrain.py
+streamlit run app.py
 ```
 
-The first run may download model files and needs internet access. On Windows,
-SpeechBrain may print a warning about symlinks while caching model files; this
-warning does not by itself indicate that inference failed.
+## Command-line usage
+
+Enroll a speaker and optionally add more recordings to the same profile:
+
+```powershell
+python main.py enroll Alice alice_1.wav alice_2.wav
+python main.py enroll Bob bob_1.wav
+```
+
+Identify a clip, list profiles, or delete one:
+
+```powershell
+python main.py identify test_clip.wav --threshold 0.72
+python main.py speakers
+python main.py delete Alice
+```
+
+Transcribe and identify speakers in a conversation:
+
+```powershell
+python moss_speechbrain.py conversation.wav --threshold 0.55
+```
+
+Run backend tests:
+
+```powershell
+python -m unittest discover -s tests -v
+```

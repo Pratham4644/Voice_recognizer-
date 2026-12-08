@@ -1,0 +1,7 @@
+torch==2.15.0
+torchaudio==2.11.1
+torchcodec==1.0.0
+speechbrain==1.1.2
+transformers==5.27.0
+streamlit>=1.40,<2
+moss-transcribe-diarize @ git+https://github.com/OpenMOSS/MOSS-Transcribe-Diarize.git@79c675f

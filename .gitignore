@@ -12,6 +12,9 @@ dist/
 # Downloaded model weights and checkpoints
 pretrained_models/
 checkpoints/
+data/*.sqlite3
+data/*.sqlite3-shm
+data/*.sqlite3-wal
 
 # Local audio recordings (may contain personal/biometric data)
 *.wav
@@ -33,6 +36,7 @@ checkpoints/
 .mypy_cache/
 .ruff_cache/
 *.log
+.streamlit/secrets.toml
 
 # Operating system files
 .DS_Store
